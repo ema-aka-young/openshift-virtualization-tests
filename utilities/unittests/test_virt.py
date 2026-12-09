@@ -113,6 +113,15 @@ class TestVirtualMachineForTestsLabel:
 
 
 @mark.unit
+class TestGetOcImageInfo:
+    def test_reports_exhausted_iterator(self) -> None:
+        image = "quay.io/example/image:latest"
+        with patch.object(target=virt, attribute="TimeoutSampler", return_value=iter([None])):
+            with raises(TimeoutExpiredError, match=f"No image metadata returned for {image}"):
+                virt.get_oc_image_info(image=image)
+
+
+@mark.unit
 class TestWaitForWindowsVm:
     @mark.parametrize("version", ["2019", "2025"])
     def test_waits_for_expected_caption(self, mock_vm: MagicMock, version: str) -> None:

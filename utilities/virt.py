@@ -2720,9 +2720,20 @@ def wait_for_kv_stabilize(admin_client, hco_namespace):
 
 
 @cache
-def get_oc_image_info(  # type: ignore[return]
-    image: str, pull_secret: str | None = None, architecture: str = LINUX_AMD_64
-) -> dict[str, Any]:
+def get_oc_image_info(image: str, pull_secret: str | None = None, architecture: str = LINUX_AMD_64) -> dict[str, Any]:
+    """Fetch metadata for a container image using oc.
+
+    Args:
+        image: Container image reference.
+        pull_secret: Path to the registry authentication file, if needed.
+        architecture: Image architecture to query.
+
+    Returns:
+        Image metadata reported by oc.
+
+    Raises:
+        TimeoutExpiredError: Image metadata could not be retrieved.
+    """
 
     def _get_image_json(cmd: str) -> dict[str, Any] | None:
         _, out, err = run_command(command=shlex.split(cmd), check=False)
@@ -2748,6 +2759,7 @@ def get_oc_image_info(  # type: ignore[return]
             if sample:
                 return sample
 
+        raise TimeoutExpiredError(value=f"No image metadata returned for {image} on {architecture}")
     except TimeoutExpiredError:
         LOGGER.error(f"Failed to parse {base_command}")
         raise

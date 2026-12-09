@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Fedora 43 public release signing key fingerprint (https://fedoraproject.org/en/security/)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['^\.github/component-builder-config\.json$', '^containers/fedora/README\.md$']
+regexes = ['^C6E7F081CF80E13146676E88829B606631645531$']

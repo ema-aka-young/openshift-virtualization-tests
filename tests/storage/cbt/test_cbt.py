@@ -64,13 +64,15 @@ class TestFullBackup:
         Test that a full backup in push mode completes and the VM can be restored from it.
 
         STP: https://github.com/RedHatQE/openshift-virtualization-tests-design-docs/blob/main/stps/sig-storage/cbt.md
+        STP: https://github.com/RedHatQE/openshift-virtualization-tests-design-docs/blob/main/stps/sig-storage/cbt/cbt-offline-support.md
 
         Preconditions:
             - Backup PVC available
-
+            - For the offline case, OfflineIncrementalBackup feature gate enabled
         Steps:
             1. Create a backup tracker for the VM
             2. Perform a full backup in push mode
+               For the offline case, shut down the source VM before requesting the backup.
             3. Wait for the backup to complete
             4. Delete the original VM
             5. Restore the VM disk from the backup
@@ -78,6 +80,11 @@ class TestFullBackup:
 
         Expected:
             - The restored VM boots with the original test data
+
+        Parametrize:
+            - source_state:
+                - running (online case)
+                - stopped (offline case, full Push baseline for TS-03)
         """
         assert_restored_rhel_vm_data(vm=restored_vm_from_push_chain)
 
@@ -147,18 +154,30 @@ class TestIncrementalBackup:
         Test that an incremental backup in push mode completes successfully.
 
         STP: https://github.com/RedHatQE/openshift-virtualization-tests-design-docs/blob/main/stps/sig-storage/cbt.md
+        STP: https://github.com/RedHatQE/openshift-virtualization-tests-design-docs/blob/main/stps/sig-storage/cbt/cbt-offline-support.md
 
         Preconditions:
             - Backup PVC available
             - Full backup completed in push mode
-
+            - For the offline case, OfflineIncrementalBackup feature gate enabled
         Steps:
             1. Write new test data to VM
-            2. Perform an incremental backup in push mode
+               For the offline case, record the online checkpoint before the write and flush the new data.
+            2. Perform an incremental backup in push mode against the same backup history
+               For the offline case, stop the VM before requesting the increment.
             3. Wait for the backup to complete
+            4. For the offline case, inspect the completed Push image, then request VM startup.
 
         Expected:
             - Incremental backup completes and includes the boot disk
+            - In the offline case, the increment uses the online checkpoint and contains only
+              changes since that checkpoint. The start request submitted after Push completion
+              brings the VM to Running.
+
+        Parametrize:
+            - backup_sequence:
+                - online_to_online
+                - online_to_offline [TS-CNV-96511-005]
         """
         incremental_backup = completed_push_backup_chain[-1]
         assert_backup_status_includes_volumes(
@@ -182,19 +201,33 @@ class TestIncrementalBackup:
         Test that an incremental backup in pull mode becomes ready for export.
 
         STP: https://github.com/RedHatQE/openshift-virtualization-tests-design-docs/blob/main/stps/sig-storage/cbt.md
+        STP: https://github.com/RedHatQE/openshift-virtualization-tests-design-docs/blob/main/stps/sig-storage/cbt/cbt-offline-support.md
 
         Preconditions:
             - Scratch PVC available for pull mode
-
+            - For the offline case, OfflineIncrementalBackup feature gate enabled
         Steps:
             1. Perform a full backup in pull mode and wait until export is ready
+               For the offline case, retrieve the online baseline over trusted HTTPS.
             2. Delete the full pull-mode backup
+               For the offline case, record the finalized online checkpoint.
             3. Write new test data to VM
-            4. Perform an incremental backup in pull mode
+               For the offline case, flush the new data and stop the VM.
+            4. Perform an incremental backup in pull mode against the same backup history
             5. Wait for the backup export to become ready
+            6. For the offline case, retrieve the incremental data over trusted HTTPS,
+               delete the backup request, then request VM startup.
 
         Expected:
             - Incremental backup export is ready and includes the boot disk
+            - In the offline case, the increment uses the online checkpoint and contains only
+              changes since that checkpoint. The start request submitted after Pull backup deletion
+              brings the VM to Running.
+
+        Parametrize:
+            - backup_sequence:
+                - online_to_online
+                - online_to_offline [TS-CNV-96511-005]
         """
         backup_name, backup_status = ready_pull_backup_chain[-1]
         assert_backup_status_includes_volumes(
@@ -422,7 +455,7 @@ class TestBackupAfterLiveMigration:
     Incremental backup after VM live migration (backup success only).
 
     Preconditions:
-        - Running VM with CBT enabled
+        - VM with CBT enabled and able to live-migrate when running
         - VM disks on RWX backend PVC
         - At least two worker nodes available
         - Test data written to VM
@@ -438,22 +471,33 @@ class TestBackupAfterLiveMigration:
         Test that an incremental backup in push mode completes successfully after live migration.
 
         STP: https://github.com/RedHatQE/openshift-virtualization-tests-design-docs/blob/main/stps/sig-storage/cbt.md
+        STP: https://github.com/RedHatQE/openshift-virtualization-tests-design-docs/blob/main/stps/sig-storage/cbt/cbt-offline-support.md
 
         Preconditions:
-            - Running CBT-enabled VM with disks on RWX storage
+            - CBT-enabled VM with disks on RWX storage
             - Test data written to the VM
             - Backup PVC available
-            - Full backup completed in push mode
-
+            - Full backup completed in push mode, with the VM stopped for the offline case
+            - For the offline case, OfflineIncrementalBackup feature gate enabled
         Steps:
             1. Live migrate the VM to another node
+               For the offline case, record the offline checkpoint and start the source VM before migrating.
             2. Wait for migration to complete
             3. Write new test data to VM
-            4. Perform an incremental backup in push mode
+               For the offline case, flush the new data and stop the VM.
+            4. Perform an incremental backup in push mode against the same backup history
             5. Wait for the backup to complete
+            6. For the offline case, inspect the completed Push image.
 
         Expected:
             - Incremental backup completes and includes the boot disk
+            - In the offline case, the increment uses the checkpoint from before startup
+              and migration, and the Push image contains the expected changes.
+
+        Parametrize:
+            - backup_sequence:
+                - online_to_online
+                - offline_to_offline [TS-CNV-96511-020]
         """
         incremental_backup = completed_push_backup_after_live_migration[-1]
         assert_backup_status_includes_volumes(
@@ -472,25 +516,37 @@ class TestBackupAfterLiveMigration:
         Test that an incremental backup in pull mode becomes ready for export after live migration.
 
         STP: https://github.com/RedHatQE/openshift-virtualization-tests-design-docs/blob/main/stps/sig-storage/cbt.md
+        STP: https://github.com/RedHatQE/openshift-virtualization-tests-design-docs/blob/main/stps/sig-storage/cbt/cbt-offline-support.md
 
         Preconditions:
-            - Running CBT-enabled VM with disks on RWX storage
+            - CBT-enabled VM with disks on RWX storage
             - Test data written to the VM
             - Scratch PVC available for pull mode
-            - Full backup completed in pull mode
+            - Full Pull backup ready for export, taken with the VM stopped for the offline case
             - Full pull-mode backup export is deleted before migration
             - No active backup export during migration
-
+            - For the offline case, OfflineIncrementalBackup feature gate enabled
         Steps:
             1. Delete the full pull-mode backup
+               For the offline case, retrieve its data over trusted HTTPS before deleting the request,
+               then record the finalized offline checkpoint and start the source VM.
             2. Live migrate the VM to another node
             3. Wait for migration to complete
             4. Write new test data to VM
-            5. Perform an incremental backup in pull mode
+               For the offline case, flush the new data and stop the VM.
+            5. Perform an incremental backup in pull mode against the same backup history
             6. Wait for the backup export to become ready
+            7. For the offline case, retrieve the incremental data over trusted HTTPS before deleting its request.
 
         Expected:
             - Incremental backup export is ready and includes the boot disk
+            - In the offline case, the increment uses the checkpoint from before startup
+              and migration, and the Pull data contains the expected changes.
+
+        Parametrize:
+            - backup_sequence:
+                - online_to_online
+                - offline_to_offline [TS-CNV-96511-020]
         """
         backup_name, backup_status = ready_pull_backup_after_live_migration[-1]
         assert_backup_status_includes_volumes(
@@ -630,7 +686,7 @@ class TestConcurrentBackups:
     Preconditions:
         - Five running VMs with CBT enabled
         - Test data written to each VM
-        - A completed full backup on the three VMs that take an incremental backup
+        - For the running Linux case, a completed full backup on the three VMs that take an incremental backup
     """
 
     @pytest.mark.polarion("CNV-16011")
@@ -642,23 +698,32 @@ class TestConcurrentBackups:
         Test that simultaneous push-mode full and incremental backups all complete.
 
         STP: https://github.com/RedHatQE/openshift-virtualization-tests-design-docs/blob/main/stps/sig-storage/cbt.md
+        STP: https://github.com/RedHatQE/openshift-virtualization-tests-design-docs/blob/main/stps/sig-storage/cbt/cbt-offline-support.md
 
         Preconditions:
             - Five running CBT-enabled VMs with test data written to each VM
-            - A completed full backup on the three VMs that take an incremental backup
             - Backup PVC available for each VM
-
+            - For the ODF cases, three Windows Server 2022 and two Linux VMs with distinct expected data
+            - For the ODF cases, OfflineIncrementalBackup feature gate enabled
         Steps:
             1. Create a backup tracker and a backup PVC for each VM
-            2. Complete a full backup on three of the VMs and write new test data to those VMs
-            3. After step 2 finishes, start these backups together:
-               - An incremental backup on the three VMs from step 2
-               - A full backup on the other two
+            2. For running Linux, complete a full backup on three VMs and write new test data to those VMs.
+               For all-stopped ODF, stop all five VMs. For mixed-power ODF, stop three and leave two running.
+            3. Submit all five backup requests before waiting for any. For running Linux, request increments
+               for the three VMs from step 2 and full backups for the other two.
             4. Wait until every backup in that simultaneous set completes
+            5. For the ODF cases, inspect the data on each target PVC.
 
         Expected:
-            - All five simultaneous backups complete and include the boot disk, three typed
-              Incremental and two typed Full
+            - All five simultaneous backups complete. For running Linux, each includes the boot disk,
+              with three Incremental and two Full backups.
+            - For the ODF cases, each target PVC contains the expected data for its own source VM.
+
+        Parametrize:
+            - fleet:
+                - running_linux
+                - all_stopped_odf [TS-CNV-96511-018] [Markers: windows, high_resource_vm, special_infra]
+                - mixed_power_odf [TS-CNV-96511-018] [Markers: windows, high_resource_vm, special_infra]
         """
         assert len(completed_concurrent_push_backups) == CBT_CONCURRENT_VM_COUNT, (
             f"Expected {CBT_CONCURRENT_VM_COUNT} simultaneous push backups, "
@@ -681,24 +746,34 @@ class TestConcurrentBackups:
         Test that simultaneous pull-mode full and incremental backups all become ready for export.
 
         STP: https://github.com/RedHatQE/openshift-virtualization-tests-design-docs/blob/main/stps/sig-storage/cbt.md
+        STP: https://github.com/RedHatQE/openshift-virtualization-tests-design-docs/blob/main/stps/sig-storage/cbt/cbt-offline-support.md
 
         Preconditions:
             - Five running CBT-enabled VMs with test data written to each VM
-            - A completed full backup on the three VMs that take an incremental backup
             - Scratch PVC available for each VM
-
+            - For the ODF cases, three Windows Server 2022 and two Linux VMs with distinct expected data
+            - For the ODF cases, OfflineIncrementalBackup feature gate enabled
         Steps:
             1. Create a backup tracker and a scratch PVC for each VM
-            2. Complete a full backup on three of the VMs, delete those exports, and write new
-               test data to those VMs
-            3. After step 2 finishes, start these backups together:
-               - An incremental backup on the three VMs from step 2
-               - A full backup on the other two
+            2. For running Linux, complete a full backup on three VMs, delete those exports,
+               and write new test data to those VMs. For all-stopped ODF, stop all five VMs.
+               For mixed-power ODF, stop three and leave two running.
+            3. Submit all five backup requests before waiting for any. For running Linux, request increments
+               for the three VMs from step 2 and full backups for the other two.
             4. Wait until every backup in that simultaneous set is ready for export
+            5. For the ODF cases, retrieve each VM's data over trusted HTTPS before deleting its request.
 
         Expected:
-            - All five simultaneous backups are ready for export and include the boot disk,
-              three typed Incremental and two typed Full
+            - All five simultaneous backups are ready for export. For running Linux, each includes the
+              boot disk, with three Incremental and two Full backups.
+            - For the ODF cases, all five backups finalize and each retrieved payload matches
+              the expected data for its own source VM.
+
+        Parametrize:
+            - fleet:
+                - running_linux
+                - all_stopped_odf [TS-CNV-96511-018] [Markers: windows, high_resource_vm, special_infra]
+                - mixed_power_odf [TS-CNV-96511-018] [Markers: windows, high_resource_vm, special_infra]
         """
         assert len(ready_concurrent_pull_backups) == CBT_CONCURRENT_VM_COUNT, (
             f"Expected {CBT_CONCURRENT_VM_COUNT} simultaneous pull backups, got {len(ready_concurrent_pull_backups)}"
